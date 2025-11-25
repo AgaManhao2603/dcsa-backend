@@ -1,0 +1,45 @@
+import OpenAI from "openai";
+
+export default async function handler(req, res) {
+  try {
+    const { message, threadId } = JSON.parse(req.body);
+
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+    // Create or reuse thread
+    let thread = threadId;
+    if (!threadId) {
+      const newThread = await client.beta.threads.create();
+      thread = newThread.id;
+    }
+
+    // Send the user message
+    await client.beta.threads.messages.create(thread, {
+      role: "user",
+      content: message
+    });
+
+    // Run the assistant
+    const run = await client.beta.threads.runs.create(thread, {
+      assistant_id: process.env.DCSA_ASSISTANT_ID
+    });
+
+    // Wait until it's finished
+    let result;
+    while (true) {
+      result = await client.beta.threads.runs.retrieve(thread, run.id);
+      if (result.status === "completed") break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+
+    // Fetch messages
+    const messages = await client.beta.threads.messages.list(thread);
+
+    const lastMessage = messages.data[0]?.content[0]?.text?.value;
+
+    res.status(200).json({ reply: lastMessage, threadId: thread });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "Assistant error" });
+  }
+}
